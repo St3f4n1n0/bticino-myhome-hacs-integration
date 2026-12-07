@@ -36,7 +36,7 @@ from .const import (
     LOGGER,
 )
 from .validate import config_schema, format_mac
-from .gateway import MyHOMEGatewayHandler
+from .gateway import MyHOMEGatewayHandler, unwrap_entry_value
 from .web import async_setup_web, async_unload_web
 from .config_store import (
     async_get_or_migrate_gateway_config,
@@ -88,6 +88,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
             entry, unique_id=dr.format_mac(entry.unique_id)
         )
         LOGGER.warning("Migrating config entry unique_id to %s", entry.unique_id)
+
+    # Gateways added by hand before 1.1.8 stored some fields as one-item
+    # lists; Home Assistant 2026.12 rejects them in the device registry.
+    _unwrapped_data = {key: unwrap_entry_value(value) for key, value in entry.data.items()}
+    if _unwrapped_data != dict(entry.data):
+        hass.config_entries.async_update_entry(entry, data=_unwrapped_data)
+        LOGGER.info("Migrated config entry %s data to plain values", entry.title)
 
     hass.data[DOMAIN][entry.data[CONF_MAC]][CONF_ENTITY] = MyHOMEGatewayHandler(
         hass=hass,

@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.8 (2026-12-07)
+
+Fixes the integration failing to start on **Home Assistant 2026.12** with
+`TypeError: Device registry field manufacturer must be a string, got list`.
+No configuration change is needed.
+
+- **gateways added by hand stored their descriptive fields as lists.** The
+  manual gateway step of the config flow set `manufacturer`,
+  `manufacturerURL`, `modelNumber`, `UDN` and the SSDP fields to one-item
+  tuples (`("BTicino S.p.A.",)`), which the config entry storage saves as
+  lists. Older releases of Home Assistant accepted a list as the gateway
+  device's manufacturer; 2026.12 validates device registry fields and
+  rejects it, so the entry failed to set up. Gateways found by SSDP
+  discovery were not affected.
+- the config flow now stores plain values, existing entries are migrated to
+  plain values on startup, and the gateway handler unwraps any leftover
+  one-item list before it reaches the device registry.
+- checked the integration against the other APIs Home Assistant has
+  deprecated (static paths, options flow `config_entry`, registry mappings,
+  `async_forward_entry_setups`): nothing else needs changing for 2026.12.
+
 ## 1.1.7 (2026-09-06)
 
 Fixes the integration failing to start on **Home Assistant 2026.9**. Stable on

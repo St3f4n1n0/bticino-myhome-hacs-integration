@@ -101,6 +101,17 @@ class DiscoverySendErrorDowngradeFilter(logging.Filter):
         return True
 
 
+def unwrap_entry_value(value):
+    """Return a scalar for a config entry value stored as a one-item list.
+
+    Gateways added by hand before 1.1.8 stored their descriptive fields as
+    one-item tuples, which the config entry storage turns into lists.
+    """
+    while isinstance(value, (list, tuple)):
+        value = value[0] if value else None
+    return value
+
+
 class MyHOMEGatewayHandler:
     """Manages a single MyHOME Gateway."""
 
@@ -111,7 +122,7 @@ class MyHOMEGatewayHandler:
         generate_events=False,
         discovery_by_activation=False,
     ):
-        build_info = {
+        raw_build_info = {
             "address": config_entry.data[CONF_HOST],
             "port": config_entry.data[CONF_PORT],
             "password": config_entry.data[CONF_PASSWORD],
@@ -125,6 +136,9 @@ class MyHOMEGatewayHandler:
             "modelNumber": config_entry.data[CONF_FIRMWARE],
             "serialNumber": config_entry.data[CONF_MAC],
             "UDN": config_entry.data[CONF_UDN],
+        }
+        build_info = {
+            key: unwrap_entry_value(value) for key, value in raw_build_info.items()
         }
         self.hass = hass
         self.config_entry = config_entry
@@ -196,7 +210,7 @@ class MyHOMEGatewayHandler:
 
     @property
     def manufacturer(self) -> str:
-        return self.gateway.manufacturer
+        return str(self.gateway.manufacturer or "BTicino S.p.A.")
 
     @property
     def name(self) -> str:
@@ -207,8 +221,9 @@ class MyHOMEGatewayHandler:
         return self.gateway.model_name
 
     @property
-    def firmware(self) -> str:
-        return self.gateway.firmware
+    def firmware(self) -> str | None:
+        firmware = self.gateway.firmware
+        return str(firmware) if firmware is not None else None
 
     async def test(self) -> Dict:
         return await OWNSession(gateway=self.gateway, logger=LOGGER).test_connection()
