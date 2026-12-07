@@ -77,6 +77,12 @@ Common messages:
   which detects a dead connection in ~90s and reconnects automatically. If it
   persists, check the log for reconnection loops and verify the gateway
   session limit.
+- **"Device registry field manufacturer must be a string, got list"** — the
+  gateway entry fails to set up on Home Assistant **2026.12** or later.
+  Affects gateways added by hand (manual address/MAC form), which stored
+  some fields as one-item lists. Fixed in **1.1.8**: update and restart, the
+  entry is migrated automatically at the first startup; no need to remove
+  and re-add the gateway.
 - **Wrong password** — the config entry prompts for re-authentication. The
   OPEN password can be numeric (OPEN algorithm) or alphanumeric (HMAC).
 - **Switch on a bus interface not refreshing** — fixed in this fork (status
