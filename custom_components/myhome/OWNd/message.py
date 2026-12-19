@@ -51,6 +51,18 @@ def _parse_own_temperature(value) -> float:
     return sign * int(value[1:]) / 10
 
 
+def _resolve_time_zone(time_zone):
+    """Return a tzinfo from a tzinfo (preferred) or an IANA zone name.
+
+    Building `zoneinfo.ZoneInfo(name)` reads tzdata from disk; when called from
+    the Home Assistant event loop (the `sync_time` service) that is blocking
+    I/O. Callers should pass Home Assistant's already loaded time zone object.
+    """
+    if isinstance(time_zone, datetime.tzinfo):
+        return time_zone
+    return zoneinfo.ZoneInfo(time_zone)
+
+
 class OWNMessage:
     _ACK = re.compile(r"^\*#\*1##$")  #  *#*1##
     _NACK = re.compile(r"^\*#\*0##$")  #  *#*0##
@@ -472,6 +484,10 @@ class OWNLightingEvent(OWNEvent):
                 self._type = MESSAGE_TYPE_MOTION
                 self._motion = True
                 self._human_readable_log = f"Light/motion sensor {self._where}{self._interface_log_text} detected motion"
+            elif self._state == 39:  # End of motion (stand-alone PIR)
+                self._type = MESSAGE_TYPE_MOTION
+                self._motion = False
+                self._human_readable_log = f"Light/motion sensor {self._where}{self._interface_log_text} reports end of motion"
 
         if self._dimension is not None:
             if self._dimension == 1 or self._dimension == 4:  # Brightness value
@@ -575,6 +591,18 @@ class OWNAutomationEvent(OWNEvent):
         if self._what is not None and self._what != 1000:
             self._state = self._what
 
+        # MyHomeServer1 sometimes relays a keypad or scenario stop only as a
+        # command translation (`*2*1000#0*WHERE##`), with no plain stop status
+        # after it. Ignored like every other translation, it left the cover
+        # reported as opening/closing forever. A translated stop is a stop.
+        self._is_translated_stop = bool(
+            self._what == 1000
+            and self._what_param
+            and self._what_param[0] == "0"
+        )
+        if self._is_translated_stop:
+            self._state = 0
+
         if self._dimension is not None:
             if self._dimension == 10 and len(self._dimension_value) >= 4:
                 self._state = int(self._dimension_value[0])
@@ -626,6 +654,11 @@ class OWNAutomationEvent(OWNEvent):
     @property
     def state(self):
         return self._state
+
+    @property
+    def is_translated_stop(self) -> bool:
+        """A stop relayed only as a command translation (`*2*1000#0*W##`)."""
+        return self._is_translated_stop
 
     @property
     def is_opening(self):
@@ -681,6 +714,12 @@ class OWNHeatingEvent(OWNEvent):
 
         _valve_active_states = ["1", "2", "6", "7", "8"]
         _actuator_active_states = ["1", "2", "6", "7", "8", "9"]
+        # Output codes reporting a stopped output: 14..16 are the extended
+        # fan-coil OFF speeds of MyHomeServer1 / F461, 100 is a proportional
+        # 0-10 V output at 0 %. Read through the generic "value - 5 = fan
+        # speed" rule they turned into a running fan (speed 9..11 or 95).
+        # Same decoding as upstream OpenWebNet-HA/MyHOME 2.0.0.
+        _inactive_output_codes = {14, 15, 16, 100}
 
         if self._what is not None:
             self._mode = int(self._what)
@@ -839,16 +878,17 @@ class OWNHeatingEvent(OWNEvent):
                 self._human_readable_log = (
                     f"Zone {self._zone}'s cooling valve is stopped"
                 )
+            elif _cooling_value in _inactive_output_codes:
+                self._cooling_fan_on = False
+                self._human_readable_log = f"Zone {self._zone}'s cooling output is off (code {_cooling_value})"
             elif _cooling_value > 4:
                 _fan_mode = _cooling_value - 5
                 if _fan_mode > 0:
                     self._cooling_fan_on = True
-                    self._is_active = True
                     self._cooling_fan_speed = _fan_mode
-                    self._human_readable_log = f"Zone {self._zone}'s cooling fan is on at speed {self._fan_speed}"  # pylint: disable=line-too-long
+                    self._human_readable_log = f"Zone {self._zone}'s cooling fan is on at speed {self._cooling_fan_speed}"  # pylint: disable=line-too-long
                 else:
                     self._cooling_fan_on = False
-                    self._is_active = False
                     self._human_readable_log = f"Zone {self._zone}'s cooling fan is off"
             # Handle heating valve status relative to fan speed/status
             _heating_value = int(_heating_raw)
@@ -862,19 +902,29 @@ class OWNHeatingEvent(OWNEvent):
                 self._human_readable_log += "; heating valve is closed."
             elif _heating_value == 4:
                 self._human_readable_log += "; heating valve is stopped."
+            elif _heating_value in _inactive_output_codes:
+                self._fan_on = False
+                self._human_readable_log += f"; heating output is off (code {_heating_value})."
             elif _heating_value > 4:
                 _fan_mode = _heating_value - 5
                 if _fan_mode > 0:
                     self._fan_on = True
-                    self._is_active = True
                     self._fan_speed = _fan_mode
                     self._human_readable_log += (
                         f"; heating fan is on at speed {self._fan_speed}."
                     )
                 else:
                     self._fan_on = False
-                    self._is_active = False
                     self._human_readable_log += "; heating fan is off."
+            # Active when either side's valve or fan runs. Computed once here:
+            # the per-side branches used to overwrite each other, so a stopped
+            # cooling fan cleared an open heating valve and vice versa.
+            self._is_active = bool(
+                self._is_cooling
+                or self._is_heating
+                or self._cooling_fan_on
+                or self._fan_on
+            )
 
         elif self._dimension == 20:  # Actuator status
             self._type = MESSAGE_TYPE_ACTION
@@ -904,6 +954,12 @@ class OWNHeatingEvent(OWNEvent):
             elif _value == 4:
                 self._human_readable_log = (
                     f"Zone {self._zone}'s actuator {self._actuator} is stopped."
+                )
+            elif _value in _inactive_output_codes:
+                self._fan_on = False
+                self._is_active = False
+                self._human_readable_log = (
+                    f"Zone {self._zone}'s actuator {self._actuator} output is off (code {_value})."
                 )
             elif _value > 4:
                 _fan_mode = _value - 5
@@ -2017,8 +2073,8 @@ class OWNGatewayCommand(OWNCommand):
             )
 
     @classmethod
-    def set_datetime_to_now(cls, time_zone: str):
-        now = datetime.datetime.now(zoneinfo.ZoneInfo(time_zone))
+    def set_datetime_to_now(cls, time_zone):
+        now = datetime.datetime.now(_resolve_time_zone(time_zone))
         timezone_offset = (
             f"0{now.strftime('%z')[1:3]}"
             if now.strftime("%z")[0] == "+"
@@ -2031,15 +2087,15 @@ class OWNGatewayCommand(OWNCommand):
         return message
 
     @classmethod
-    def set_date_to_today(cls, time_zone: str):
-        now = datetime.datetime.now(zoneinfo.ZoneInfo(time_zone))
+    def set_date_to_today(cls, time_zone):
+        now = datetime.datetime.now(_resolve_time_zone(time_zone))
         message = cls(f"*#13**#1*0{now.strftime('%w*%d*%m*%Y##')}")
         message._human_readable_log = f"Setting gateway date to: {message._date}."
         return message
 
     @classmethod
-    def set_time_to_now(cls, time_zone: str):
-        now = datetime.datetime.now(zoneinfo.ZoneInfo(time_zone))
+    def set_time_to_now(cls, time_zone):
+        now = datetime.datetime.now(_resolve_time_zone(time_zone))
         timezone_offset = (
             f"0{now.strftime('%z')[1:3]}"
             if now.strftime("%z")[0] == "+"

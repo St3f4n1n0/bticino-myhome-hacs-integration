@@ -4,7 +4,8 @@ from .OWNd.message import OWNCommand, OWNGatewayCommand
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryNotReady, Unauthorized
+from homeassistant.util import dt as dt_util
 from homeassistant.helpers import device_registry as dr, entity_registry as er, config_validation as cv
 from homeassistant.const import CONF_MAC
 
@@ -162,6 +163,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
         model=hass.data[DOMAIN][entry.data[CONF_MAC]][CONF_ENTITY].model,
         sw_version=hass.data[DOMAIN][entry.data[CONF_MAC]][CONF_ENTITY].firmware,
     )
+    # Entities link their device to the gateway through this id
+    # (`via_device_id`), which replaces the deprecated identifier-based
+    # `via_device` on Home Assistant 2026.8+. It must be known before the
+    # platforms are forwarded, because entities build their device info at
+    # construction time.
+    hass.data[DOMAIN][entry.data[CONF_MAC]][CONF_ENTITY].device_id = gateway_device_entry.id
 
     await hass.config_entries.async_forward_entry_setups(
         entry, hass.data[DOMAIN][entry.data[CONF_MAC]][CONF_PLATFORMS].keys()
@@ -233,7 +240,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
             device_registry.async_remove_device(device_id)
 
     # Defining the services
+    async def _require_admin(call) -> None:
+        """Refuse a service call made interactively by a non-admin user.
+
+        `send_message` writes arbitrary frames to the bus and the others set
+        the gateway clock, scan the bus or change discovery settings. Calls
+        without a user (automations, the system) stay allowed. Same policy as
+        upstream OpenWebNet-HA/MyHOME 2.0.2 / 2.0.4.
+        """
+        if call.context.user_id is None:
+            return
+        user = await hass.auth.async_get_user(call.context.user_id)
+        if user is None or not user.is_admin:
+            raise Unauthorized(context=call.context)
+
     async def handle_sync_time(call):
+        await _require_admin(call)
         gateway = call.data.get(ATTR_GATEWAY, None)
         if gateway is None:
             gateway = list(hass.data[DOMAIN].keys())[0]
@@ -247,7 +269,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                 return False
             else:
                 gateway = mac
-        timezone = hass.config.as_dict()["time_zone"]
+        # Home Assistant's loaded time zone object: passing the name made
+        # OWNd build a ZoneInfo, i.e. read tzdata from disk in the event loop.
+        timezone = dt_util.get_default_time_zone()
         if gateway in hass.data[DOMAIN]:
             await hass.data[DOMAIN][gateway][CONF_ENTITY].send(
                 OWNGatewayCommand.set_datetime_to_now(timezone)
@@ -262,6 +286,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     hass.services.async_register(DOMAIN, "sync_time", handle_sync_time)
 
     async def handle_send_message(call):
+        await _require_admin(call)
         gateway = call.data.get(ATTR_GATEWAY, None)
         message = call.data.get(ATTR_MESSAGE, None)
         if gateway is None:
@@ -346,6 +371,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
         return suggestion_lines
 
     async def handle_discover_devices(call):
+        await _require_admin(call)
         gateway = _resolve_gateway(call.data.get(ATTR_GATEWAY, None))
         if gateway is None:
             LOGGER.error(
@@ -452,6 +478,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
         return True
 
     async def handle_set_discovery_by_activation(call):
+        await _require_admin(call)
         gateway = _resolve_gateway(call.data.get(ATTR_GATEWAY, None))
         if gateway is None:
             LOGGER.error(

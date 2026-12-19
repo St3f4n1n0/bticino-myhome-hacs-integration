@@ -7,10 +7,16 @@ if TYPE_CHECKING:
     from .gateway import MyHOMEGatewayHandler
 
 from homeassistant.helpers.entity import Entity
-from homeassistant.const import CONF_ENTITIES
+from homeassistant.const import CONF_ENTITIES, MAJOR_VERSION, MINOR_VERSION
 
 
 from .const import DOMAIN, CONF_PLATFORMS, CONF_ENTITIES
+
+# Home Assistant 2026.8 deprecated the identifier-based `via_device` in
+# DeviceInfo in favour of `via_device_id` (the registry id of the parent
+# device); custom integrations get a warning until 2027.8, when it stops
+# working. Older versions do not know `via_device_id`, so pick by version.
+_VIA_DEVICE_ID_SUPPORTED = (MAJOR_VERSION, MINOR_VERSION) >= (2026, 8)
 
 
 class MyHOMEEntity(Entity):
@@ -45,8 +51,12 @@ class MyHOMEEntity(Entity):
             "name": name,
             "manufacturer": self._manufacturer,
             "model": self._model,
-            "via_device": (DOMAIN, self._gateway_handler.unique_id),
         }
+        gateway_device_id = getattr(gateway, "device_id", None)
+        if _VIA_DEVICE_ID_SUPPORTED and gateway_device_id:
+            self._attr_device_info["via_device_id"] = gateway_device_id
+        else:
+            self._attr_device_info["via_device"] = (DOMAIN, self._gateway_handler.unique_id)
 
     async def async_added_to_hass(self):
         """When entity is added to hass."""

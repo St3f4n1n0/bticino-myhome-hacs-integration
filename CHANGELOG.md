@@ -1,5 +1,59 @@
 # Changelog
 
+## 1.2.0 (2026-12-19)
+
+Fixes ported from upstream `OpenWebNet-HA/MyHOME` 2.0.x where they apply to
+this codebase, plus Home Assistant deprecation clean-up on top of the 1.1.8
+startup fix.
+
+### Climate
+
+- **fan coils on MyHomeServer1 / F461 no longer show as running when they
+  are off.** Dimension 19 and 20 output codes 14–16 (extended fan-coil OFF
+  speeds) and 100 (proportional 0–10 V output at 0 %) were read through the
+  generic "value − 5 = fan speed" rule and became a fan running at speed 9–11
+  or 95, so `hvac_action` reported heating/cooling on an idle zone. They now
+  decode as stopped, as upstream does since 2.0.0.
+- dimension 19 no longer lets one side overwrite the other: a stopped cooling
+  fan used to clear an open heating valve (and vice versa), reporting the zone
+  idle. The zone is now active when either side's valve or fan runs.
+
+### Motion sensors
+
+- WHAT `39` (end of motion, sent by stand-alone PIR detectors) clears the
+  motion entity at once instead of waiting for the timeout.
+- the timeout runs on an exact one-shot timer restarted by every motion,
+  replacing the 5-second polling: the entity goes off exactly `timeout` after
+  the last motion. A motion still on at restart is cleared or given the time
+  it has left.
+- sensitivity and timeout replies from the device no longer restart the
+  countdown; only motion does.
+
+### Covers
+
+- a keypad or scenario stop that MyHomeServer1 relays only as a command
+  translation (`*2*1000#0*WHERE##`) now stops the cover. Like every other
+  translation it used to be ignored, leaving the cover shown as opening or
+  closing.
+
+### Security
+
+- `myhome.send_message`, `myhome.sync_time`, `myhome.discover_devices` and
+  `myhome.set_discovery_by_activation` refuse interactive calls from
+  non-admin users. Automations and system calls are unaffected.
+- the web panel API endpoints (listing, adding and removing devices, discovery)
+  require an administrator. The panel was already admin-only, but its API was
+  reachable by any authenticated user.
+
+### Home Assistant compatibility
+
+- devices link to the gateway with `via_device_id` on Home Assistant 2026.8+,
+  replacing the identifier-based `via_device` that 2026.8 deprecated (custom
+  integrations get a warning until it stops working in 2027.8). Older versions
+  keep `via_device`.
+- `myhome.sync_time` uses Home Assistant's loaded time zone instead of building
+  a `ZoneInfo` from its name, which read tzdata from disk inside the event loop.
+
 ## 1.1.8 (2026-12-07)
 
 Fixes the integration failing to start on **Home Assistant 2026.12** with
@@ -28,20 +82,22 @@ Fixes the integration failing to start on **Home Assistant 2026.9**. Stable on
 
 ### Configuration validation
 
-- **the platform schemas no longer rely on voluptuous calling them.** The
-  per-platform schemas were `Schema` subclasses whose `__call__` did the work
-  the rest of the integration depends on: re-keying every device to
+- **the platform schemas no longer rely on being called as nested schemas.**
+  The per-platform schemas were `Schema` subclasses whose `__call__` did the
+  work the rest of the integration depends on: re-keying every device to
   `{who}-{where}` — which is what `unique_id`s are built from — and adding the
   derived keys `entities`, `icon`, `icon_on`, `entity_name` and `model`.
-  Nested inside the gateway schema, they are compiled into it by voluptuous,
-  and as of 2026.9 that override no longer runs. The data still validated, so
+  Home Assistant 2026.9 replaced voluptuous with probatio, whose
+  voluptuous-compatibility shim compiles nested `Schema` declarations
+  directly, so that override no longer runs. The same root cause was fixed
+  upstream in `OpenWebNet-HA/MyHOME` 0.9.4 (PR #223). The data still validated, so
   the failure was silent and downstream: device keys stayed raw, every
   platform raised `KeyError` (`entities`, `icon`, `entity_name`) and the entry
   failed to set up. Entities that did get created came up with new unique_ids
   and duplicate `_2` entity_ids.
 - the post-processing now lives in plain functions applied by
   `MyHomeConfigSchema`, which the integration calls directly, so it runs
-  exactly once regardless of how voluptuous compiles nested schemas. It is not
+  exactly once with both probatio and classic voluptuous. It is not
   idempotent — a central climate zone would gain a second `#0#` prefix — which
   is why the nested schemas no longer do it themselves.
 - verified against a real stored configuration: light, switch, cover, climate

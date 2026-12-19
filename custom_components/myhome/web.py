@@ -40,6 +40,18 @@ from .config_store import (
 )
 from .validate import config_schema, format_mac
 
+
+def _is_admin(request) -> bool:
+    """True when the authenticated user of a panel API call is an admin.
+
+    The panel itself is registered with `require_admin=True`, but these API
+    endpoints were reachable by any authenticated user, who could add or
+    remove devices or trigger bus scans. Upstream OpenWebNet-HA/MyHOME
+    restricted the equivalent endpoints to administrators in 2.0.2.
+    """
+    user = request.get("hass_user")
+    return bool(user is not None and user.is_admin)
+
 PANEL_URL_PATH = "myhome-discovery"
 PANEL_WEBCOMPONENT_NAME = "myhome-discovery-panel"
 PANEL_TITLE = "bticino MyHome"
@@ -439,6 +451,11 @@ class MyHOMEGatewaysView(HomeAssistantView):
     requires_auth = True
 
     async def get(self, request):
+        if not _is_admin(request):
+            return self.json_message(
+                "Administrator access required.",
+                status_code=HTTPStatus.FORBIDDEN,
+            )
         """Handle gateway list requests."""
         hass = request.app["hass"]
         gateways = []
@@ -469,6 +486,11 @@ class MyHOMEConfigurationView(HomeAssistantView):
     requires_auth = True
 
     async def get(self, request):
+        if not _is_admin(request):
+            return self.json_message(
+                "Administrator access required.",
+                status_code=HTTPStatus.FORBIDDEN,
+            )
         hass = request.app["hass"]
         configured_gateways = hass.data.get(DOMAIN, {})
         gateway, error, status = _resolve_gateway_from_payload(
@@ -495,6 +517,11 @@ class MyHOMEConfigurationDeviceView(HomeAssistantView):
     requires_auth = True
 
     async def post(self, request):
+        if not _is_admin(request):
+            return self.json_message(
+                "Administrator access required.",
+                status_code=HTTPStatus.FORBIDDEN,
+            )
         hass = request.app["hass"]
         try:
             payload = await request.json()
@@ -565,6 +592,11 @@ class MyHOMEConfigurationDeleteView(HomeAssistantView):
     requires_auth = True
 
     async def post(self, request):
+        if not _is_admin(request):
+            return self.json_message(
+                "Administrator access required.",
+                status_code=HTTPStatus.FORBIDDEN,
+            )
         hass = request.app["hass"]
         try:
             payload = await request.json()
@@ -607,6 +639,11 @@ class MyHOMEConfigurationImportDiscoveryView(HomeAssistantView):
     requires_auth = True
 
     async def post(self, request):
+        if not _is_admin(request):
+            return self.json_message(
+                "Administrator access required.",
+                status_code=HTTPStatus.FORBIDDEN,
+            )
         hass = request.app["hass"]
         try:
             payload = await request.json()
@@ -712,6 +749,11 @@ class MyHOMEDiscoveryView(HomeAssistantView):
     requires_auth = True
 
     async def post(self, request):
+        if not _is_admin(request):
+            return self.json_message(
+                "Administrator access required.",
+                status_code=HTTPStatus.FORBIDDEN,
+            )
         """Handle discovery requests."""
         hass = request.app["hass"]
         try:
@@ -858,6 +900,11 @@ class MyHOMEDiscoveryByActivationView(HomeAssistantView):
     requires_auth = True
 
     async def post(self, request):
+        if not _is_admin(request):
+            return self.json_message(
+                "Administrator access required.",
+                status_code=HTTPStatus.FORBIDDEN,
+            )
         hass = request.app["hass"]
         try:
             payload = await request.json()
@@ -908,6 +955,11 @@ class MyHOMEActivationDiscoveryResultsView(HomeAssistantView):
     requires_auth = True
 
     async def post(self, request):
+        if not _is_admin(request):
+            return self.json_message(
+                "Administrator access required.",
+                status_code=HTTPStatus.FORBIDDEN,
+            )
         hass = request.app["hass"]
         try:
             payload = await request.json()

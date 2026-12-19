@@ -98,9 +98,12 @@ It takes a `where`, a device `class` and an explicit `who`:
 
 ### Motion timeout
 
-A motion entity is switched back to `off` by a timer, not by a bus message.
-The integration asks the device for its own timeout and, when the device
-answers, uses that value plus 15s. A sensor driving a **dedicated (unused)
+A motion entity is switched back to `off` either by an end-of-motion frame
+(WHAT `39`, sent by stand-alone PIR detectors), which clears it at once, or by
+a timer. The timer is a one-shot timer that restarts at every motion event, so
+the entity goes off exactly `timeout` after the last motion (since 1.2.0; it
+used to be polled every 5s). The integration asks the device for its own
+timeout and, when the device answers, uses that value plus 15s. A sensor driving a **dedicated (unused)
 address** never answers that query — nothing lives at that address — so the
 entity would fall back to the built-in default (300s) no matter what timer is
 configured on the sensor itself.

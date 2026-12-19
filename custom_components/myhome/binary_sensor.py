@@ -11,6 +11,8 @@ from homeassistant.const import (
     CONF_ENTITIES,
     STATE_ON,
 )
+from homeassistant.core import callback
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from .OWNd.message import (
@@ -283,7 +285,11 @@ class MyHOMEMotionSensor(MyHOMEEntity, BinarySensorEntity, RestoreEntity):
         self._attr_name = entity_name if entity_name else self._attr_device_class.replace("_", " ").capitalize()
 
         self._attr_unique_id = f"{gateway.mac}-{self._device_id}-{self._attr_device_class}"
-        self._attr_should_poll = True
+        # Cleared by an exact one-shot timer instead of being polled every
+        # SCAN_INTERVAL: the entity goes off `timeout` after the last motion,
+        # not up to 5 s later, and does no work while nothing happens.
+        self._attr_should_poll = False
+        self._clear_timer = None
         self._attr_is_on = None
         self._attr_extra_state_attributes = {
             "A": where[: len(where) // 2],
@@ -301,22 +307,44 @@ class MyHOMEMotionSensor(MyHOMEEntity, BinarySensorEntity, RestoreEntity):
         if state:
             self._attr_is_on = state.state == STATE_ON
             self._last_updated = state.last_updated
-        await self.async_update()
+        # A motion that was still on when Home Assistant stopped either has
+        # expired meanwhile or gets a timer for the time it has left.
+        self._reschedule_clear()
 
     async def async_will_remove_from_hass(self):
         """When entity is removed from hass."""
+        self._cancel_clear_timer()
         if self._attr_device_class in self._hass.data[DOMAIN][self._gateway_handler.mac][CONF_PLATFORMS][self._platform][self._device_id][CONF_ENTITIES]:
             del self._hass.data[DOMAIN][self._gateway_handler.mac][CONF_PLATFORMS][self._platform][self._device_id][CONF_ENTITIES][self._attr_device_class]
 
-    async def async_update(self):
-        """Update the entity.
+    def _no_motion_state(self) -> bool:
+        """State shown when no motion is present (honours `inverted`)."""
+        return self._inverted
 
-        Only used by the generic entity update service.
-        """
-        if self._attr_is_on and self._last_updated and self._last_updated + self._timeout < datetime.now(timezone.utc):
-            self._attr_is_on = False
-            self._last_updated = datetime.now(timezone.utc)
-            self.async_schedule_update_ha_state()
+    def _cancel_clear_timer(self) -> None:
+        if self._clear_timer is not None:
+            self._clear_timer()
+            self._clear_timer = None
+
+    def _reschedule_clear(self) -> None:
+        """Arm the clear timer for whatever is left of the timeout."""
+        self._cancel_clear_timer()
+        if self._attr_is_on == self._no_motion_state() or self._last_updated is None:
+            return
+        remaining = (
+            self._last_updated + self._timeout - datetime.now(timezone.utc)
+        ).total_seconds()
+        if remaining <= 0:
+            self._attr_is_on = self._no_motion_state()
+            return
+        self._clear_timer = async_call_later(self._hass, remaining, self._async_clear)
+
+    @callback
+    def _async_clear(self, _now) -> None:
+        """Timeout elapsed with no new motion: clear the sensor."""
+        self._clear_timer = None
+        self._attr_is_on = self._no_motion_state()
+        self.async_write_ha_state()
 
     def handle_event(self, message: OWNLightingEvent):
         """Handle an event message."""
@@ -332,15 +360,28 @@ class MyHOMEMotionSensor(MyHOMEEntity, BinarySensorEntity, RestoreEntity):
             self._gateway_handler.log_id,
             message.human_readable_log,
         )
-        if message.message_type == MESSAGE_TYPE_MOTION and message.motion:
-            self._attr_is_on = message.motion != self._inverted
+        if message.message_type == MESSAGE_TYPE_MOTION:
+            if message.motion:
+                # Motion (WHAT 34): on, and the timeout restarts from now.
+                self._attr_is_on = not self._no_motion_state()
+                self._last_updated = datetime.now(timezone.utc)
+                self._reschedule_clear()
+            else:
+                # End of motion (WHAT 34's counterpart, WHAT 39) sent by
+                # stand-alone PIRs: clear at once instead of waiting.
+                self._cancel_clear_timer()
+                self._attr_is_on = self._no_motion_state()
+                self._last_updated = datetime.now(timezone.utc)
         elif message.message_type == MESSAGE_TYPE_MOTION_TIMEOUT:
             if self._configured_timeout is None:
                 self._timeout = message.motion_timeout + timedelta(seconds=15)
                 self._attr_extra_state_attributes["Timeout"] = self._timeout.total_seconds()
+                # A timeout learnt while motion is on applies to that motion too.
+                self._reschedule_clear()
         elif message.message_type == MESSAGE_TYPE_PIR_SENSITIVITY:
             self._attr_extra_state_attributes["Sensitivity"] = PIR_SENSITIVITY[message.pir_sensitivity]
-        self._last_updated = datetime.now(timezone.utc)
+        # Only motion events move `_last_updated`: sensitivity and timeout
+        # replies used to restart the countdown without any motion.
         self._attr_force_update = True
         self.async_write_ha_state()
         self._attr_force_update = False

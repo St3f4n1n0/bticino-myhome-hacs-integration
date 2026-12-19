@@ -144,6 +144,9 @@ class MyHOMEGatewayHandler:
         self.config_entry = config_entry
         self.generate_events = generate_events
         self.gateway = OWNGateway(build_info)
+        # Device registry id of the gateway device, set by async_setup_entry
+        # once the device exists; used by entities as their `via_device_id`.
+        self.device_id = None
         self._terminate_listener = False
         self._terminate_sender = False
         self.is_connected = False
@@ -580,7 +583,12 @@ class MyHOMEGatewayHandler:
                             or isinstance(message, OWNAuxEvent)
                             or isinstance(message, OWNHeatingEvent)
                         ):
-                            if not message.is_translation:
+                            # Command translations are ignored, except the
+                            # translated cover stop that MyHomeServer1 may send
+                            # instead of a plain stop status.
+                            if not message.is_translation or getattr(
+                                message, "is_translated_stop", False
+                            ):
                                 is_event = False
                                 if isinstance(message, OWNLightingEvent):
                                     if message.is_general:

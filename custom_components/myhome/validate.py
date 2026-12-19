@@ -228,9 +228,10 @@ def post_process_devices(data):
     """Re-key devices and add the keys the platforms rely on.
 
     Kept as a plain function, applied explicitly by `MyHomeConfigSchema`,
-    because it must not depend on voluptuous invoking a nested `Schema`
-    subclass: since Home Assistant 2026.9 those nested schemas validate the
-    data without running their `__call__`, which silently produced configs
+    because it must not depend on a nested `Schema` subclass being invoked:
+    Home Assistant 2026.9 replaced voluptuous with probatio, whose
+    compatibility shim compiles nested schemas directly, so they validate the
+    data without running their `__call__`. That silently produced configs
     with raw device keys (breaking unique_ids) and without `entities`,
     `icon`, `icon_on`, `entity_name` or `model` (raising KeyError in every
     platform).
