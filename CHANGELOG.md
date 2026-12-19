@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- sensor names no longer repeat the device name (`Sensor X Sensor X Illuminance`
+  → `Sensor X Illuminance`): with `has_entity_name` Home Assistant already
+  prefixes it. Applies to power, energy, temperature and illuminance sensors;
+  existing entity IDs are kept by the entity registry.
+
 ## 1.2.1 (2026-12-19)
 
 Log clean-up and illuminance for sensors on a dedicated address, from a bus

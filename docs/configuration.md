@@ -110,11 +110,11 @@ A sensor driving a **dedicated (unused) address** answers its queries with
 WHERE `0` instead of its address (`*#1*0*7*0*0*30##`), and the gateway
 refuses the query itself. Since 1.2.1 such replies are attributed to the
 address that was just queried, and the refusal is expected and not retried.
-The value reported this way is not necessarily the timer set in
-MyHOME_Suite (an HS4659 set to 1 minute reports 30s), so set `timeout`
-explicitly: a configured value always wins and the device is then not asked.
-For a sensor set to 1 minute, `timeout: 75` (60s plus a small margin) mirrors
-the device behaviour.
+The reported values match the device configuration (an HS4659 set to 30s and
+maximum sensitivity answers `*#1*0*7*0*0*30##` and `*#1*0*5*3##`). A
+configured `timeout` still wins, and the device is then not asked; for a
+sensor set to 1 minute, `timeout: 75` (60s plus a small margin) mirrors the
+device behaviour.
 
 ### Illuminance from a PIR/light sensor
 
