@@ -268,13 +268,10 @@ class MyHOMEClimate(MyHOMEEntity, ClimateEntity, RestoreEntity):
         await self._gateway_handler.send_status_request(
             OWNHeatingCommand.status(self._where)
         )
-        # The general status request does not carry dimension 11 on every
-        # zone, so without this the fan mode would stay empty until someone
-        # changed the speed and the zone echoed it back.
-        if self._fan:
-            await self._gateway_handler.send_status_request(
-                OWNHeatingCommand.get_fan_speed(self._where)
-            )
+        # No dimension 11 query here: MyHomeServer1 refuses `*#4*ZONE*11##`
+        # on every zone (three NACKs per zone at each start-up, holding up
+        # the command queue). The fan mode comes from bus pushes and is
+        # restored across restarts in async_added_to_hass.
 
     @property
     def target_temperature(self) -> float:

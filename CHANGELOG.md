@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.2.1 (2026-12-19)
+
+Log clean-up and illuminance for sensors on a dedicated address, from a bus
+trace on a MyHomeServer1 with an HS4659 on a spare A/PL (`1015`).
+
+### Motion and light sensors
+
+- **sensor replies sent with WHERE 0 are attributed to the queried address.**
+  A PIR/light sensor configured on an address with no actuator answers
+  sensitivity, illuminance and timeout queries as `*#1*0*5*3##`,
+  `*#1*0*6*0##` and `*#1*0*7*0*0*30##`, and the gateway refuses the query
+  itself. Commands are sent one at a time, so a WHERE 0 reply with the
+  dimension of the query in flight (within 5 s) now reaches the sensor's
+  entities. An `illuminance` sensor on WHO 1 / the same WHERE therefore works
+  for such sensors.
+- the gateway's refusal of those three optional queries is logged at debug
+  level and no longer retried: each one used to produce three ERROR lines.
+- a motion entity with a configured `timeout` no longer asks the device for
+  its timeout, since the configured value always wins.
+
+### Lighting
+
+- fixed `Error processing message` with a `TypeError` on any WHO 1 dimension
+  reply with WHERE 0 or an area WHERE: it was handled as a general/area on/off
+  event and failed reading an on/off state it does not have. Such replies are
+  no longer fired as `myhome_general_light_event` either.
+
+### Climate
+
+- removed the dimension 11 fan speed query added in 1.1.6. MyHomeServer1
+  refuses `*#4*ZONE*11##` on every zone: three ERROR lines per fan coil zone
+  at every start-up, each holding the command queue for several seconds. The
+  fan mode still comes from bus pushes and is restored across restarts.
+
 ## 1.2.0 (2026-12-19)
 
 Fixes ported from upstream `OpenWebNet-HA/MyHOME` 2.0.x where they apply to

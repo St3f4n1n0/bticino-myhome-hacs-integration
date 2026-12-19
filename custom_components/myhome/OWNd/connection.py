@@ -791,7 +791,16 @@ class OWNCommandSession(OWNSession):
                 )
                 resulting_message = OWNMessage.parse(raw_response.decode())
 
-            if resulting_message.is_nack():
+            if resulting_message.is_nack() and getattr(message, "nack_expected", False):
+                # Optional sensor queries: the gateway refuses them when the
+                # sensor sits on an address with no actuator, even though the
+                # sensor itself answers on the event session. Do not retry.
+                self._logger.debug(
+                    "%s Gateway refused optional query `%s` (expected for sensors on an address with no actuator).",
+                    self._gateway.log_id,
+                    message,
+                )
+            elif resulting_message.is_nack():
                 if attempt <= 2:
                     self._logger.error(
                         "%s Could not send message `%s`. Retrying (%d)...", self._gateway.log_id, message,

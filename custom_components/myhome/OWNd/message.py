@@ -549,7 +549,7 @@ class OWNLightingEvent(OWNEvent):
 
     @property
     def is_on(self) -> bool:
-        return 0 < self._state < 32
+        return self._state is not None and 0 < self._state < 32
 
     @property
     def timer(self):
@@ -1762,18 +1762,23 @@ class OWNLightingCommand(OWNCommand):
     @classmethod
     def get_pir_sensitivity(cls, where):
         message = cls(f"*#1*{where}*5##")
+        # A sensor on an address with no actuator answers with WHERE 0 and
+        # the gateway refuses the query: expected, so not retried.
+        message.nack_expected = True
         message._human_readable_log = f"Requesting light/motion sensor {message._where}{message._interface_log_text} PIR sensitivity."
         return message
 
     @classmethod
     def get_illuminance(cls, where):
         message = cls(f"*#1*{where}*6##")
+        message.nack_expected = True
         message._human_readable_log = f"Requesting light/motion sensor {message._where}{message._interface_log_text} illuminance."
         return message
 
     @classmethod
     def get_motion_timeout(cls, where):
         message = cls(f"*#1*{where}*7##")
+        message.nack_expected = True
         message._human_readable_log = f"Requesting light/motion sensor {message._where}{message._interface_log_text} motion timeout."
         return message
 

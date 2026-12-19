@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import re
+import time
 from typing import Dict, List
 
 from homeassistant.const import (
@@ -73,6 +74,11 @@ UNSUPPORTED_MESSAGE_SIGNATURE_PATTERN = re.compile(
     r"^\*#?(?P<who>\d+)\*(?P<where>[^*#]+)(?:\*\#?(?P<dimension>\d+))?"
 )
 POWER_DISCOVERY_DEFAULT_ENDPOINTS = ("51",)
+
+# WHO 1 sensor dimensions: PIR sensitivity, illuminance, motion timeout.
+_SENSOR_DIMENSIONS = (5, 6, 7)
+# A sensor reply follows its query within a few hundred milliseconds.
+_SENSOR_REPLY_WINDOW = 5.0
 
 
 class DiscoverySendErrorDowngradeFilter(logging.Filter):
@@ -147,6 +153,9 @@ class MyHOMEGatewayHandler:
         # Device registry id of the gateway device, set by async_setup_entry
         # once the device exists; used by entities as their `via_device_id`.
         self.device_id = None
+        # Last light/motion sensor query (where, dimension, monotonic time),
+        # used to attribute replies that a sensor sends with WHERE 0.
+        self._last_sensor_query = None
         self._terminate_listener = False
         self._terminate_sender = False
         self.is_connected = False
@@ -483,6 +492,61 @@ class MyHOMEGatewayHandler:
         dimension = match.group("dimension") or "na"
         return f"unsupported_who{who}_where{where}_dim{dimension}"
 
+    def _note_sensor_query(self, message) -> None:
+        """Remember a light/motion sensor query just before it is sent."""
+        if (
+            isinstance(message, OWNLightingCommand)
+            and message.dimension in _SENSOR_DIMENSIONS
+            and message.where not in (None, "0")
+        ):
+            self._last_sensor_query = (
+                message.where,
+                message.dimension,
+                time.monotonic(),
+            )
+
+    def _resolve_sensor_reply(self, message):
+        """Give a sensor reply sent with WHERE 0 the address it was asked on.
+
+        A BTicino PIR/light sensor configured on an address with no actuator
+        (e.g. an HS4659 as a local presence sensor on a spare A/PL) answers
+        sensitivity, illuminance and timeout queries with WHERE 0
+        (`*#1*0*6*0##`), and the gateway then refuses the query itself. Commands
+        are sent one at a time, so a WHERE 0 reply with the dimension of the
+        query in flight belongs to that query's address.
+        """
+        if (
+            not isinstance(message, OWNLightingEvent)
+            or message.where != "0"
+            or message.dimension not in _SENSOR_DIMENSIONS
+        ):
+            return message
+
+        pending = self._last_sensor_query
+        if (
+            pending is None
+            or pending[1] != message.dimension
+            or time.monotonic() - pending[2] > _SENSOR_REPLY_WINDOW
+        ):
+            LOGGER.debug(
+                "%s Sensor reply `%s` with WHERE 0 does not match a pending query, ignoring it.",
+                self.log_id,
+                message,
+            )
+            return message
+
+        raw = str(message)
+        resolved = OWNMessage.parse(f"*#1*{pending[0]}*" + raw[len("*#1*0*"):])
+        if resolved is None:
+            return message
+        LOGGER.debug(
+            "%s Sensor reply `%s` attributed to `%s`.",
+            self.log_id,
+            message,
+            resolved,
+        )
+        return resolved
+
     async def listening_loop(self):
         """Listen for events from the gateway with retry logic."""
         self._terminate_listener = False
@@ -546,6 +610,7 @@ class MyHOMEGatewayHandler:
                 while not self._terminate_listener:
                     message = await _event_session.get_next()
                     LOGGER.debug("%s Message received: `%s`", self.log_id, message)
+                    message = self._resolve_sensor_reply(message)
 
                     try:
                         if self.generate_events:
@@ -590,7 +655,10 @@ class MyHOMEGatewayHandler:
                                 message, "is_translated_stop", False
                             ):
                                 is_event = False
-                                if isinstance(message, OWNLightingEvent):
+                                # General/area/group light events are on/off
+                                # states; a dimension reply (e.g. a sensor
+                                # answering with WHERE 0) has no on/off state.
+                                if isinstance(message, OWNLightingEvent) and message.dimension is None:
                                     if message.is_general:
                                         is_event = True
                                         event = "on" if message.is_on else "off"
@@ -982,6 +1050,7 @@ class MyHOMEGatewayHandler:
                     task["message"],
                     worker_id,
                 )
+                self._note_sensor_query(task["message"])
                 await command_session.send(
                     message=task["message"],
                     is_status_request=task["is_status_request"],

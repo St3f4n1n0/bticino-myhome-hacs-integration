@@ -102,15 +102,27 @@ A motion entity is switched back to `off` either by an end-of-motion frame
 (WHAT `39`, sent by stand-alone PIR detectors), which clears it at once, or by
 a timer. The timer is a one-shot timer that restarts at every motion event, so
 the entity goes off exactly `timeout` after the last motion (since 1.2.0; it
-used to be polled every 5s). The integration asks the device for its own
-timeout and, when the device answers, uses that value plus 15s. A sensor driving a **dedicated (unused)
-address** never answers that query — nothing lives at that address — so the
-entity would fall back to the built-in default (300s) no matter what timer is
-configured on the sensor itself.
+used to be polled every 5s). Without a configured `timeout` the integration
+asks the device for its own timeout and, when the device answers, uses that
+value plus 15s; otherwise it falls back to the built-in default (300s).
 
-Set `timeout` explicitly in that case: a configured value always wins over
-the one reported by the bus. For a sensor set to 1 minute, `timeout: 75`
-(60s plus a small margin) mirrors the device behaviour.
+A sensor driving a **dedicated (unused) address** answers its queries with
+WHERE `0` instead of its address (`*#1*0*7*0*0*30##`), and the gateway
+refuses the query itself. Since 1.2.1 such replies are attributed to the
+address that was just queried, and the refusal is expected and not retried.
+The value reported this way is not necessarily the timer set in
+MyHOME_Suite (an HS4659 set to 1 minute reports 30s), so set `timeout`
+explicitly: a configured value always wins and the device is then not asked.
+For a sensor set to 1 minute, `timeout: 75` (60s plus a small margin) mirrors
+the device behaviour.
+
+### Illuminance from a PIR/light sensor
+
+Sensors such as the HS4659 also measure illuminance (WHO 1, dimension 6).
+Add a `sensor` with class `illuminance`, WHO `1` and the same WHERE as the
+motion entity (e.g. `1015`): it is polled every 60s and ends up on the same
+device as the motion entity. On a dedicated address the reply comes back with
+WHERE `0` and is attributed as described above (since 1.2.1).
 
 A MyHome PIR/presence sensor configured in "local" mode toward an unused
 address becomes a usable motion entity this way: it broadcasts WHAT `34`
