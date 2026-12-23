@@ -1,3 +1,11 @@
+## Archived: this project is no longer maintained
+
+Everything this fork added is now part of the official integration **[OpenWebNet-HA/MyHOME](https://github.com/OpenWebNet-HA/MyHOME)** (v2.1.1 or later), including the motion sensor on a dedicated WHO 1 address with a configurable `timeout` ([OpenWebNet-HA/MyHOME#1158](https://github.com/OpenWebNet-HA/MyHOME/issues/1158)). Please install MyHOME from the Home Assistant Marketplace (or HACS) instead of this repository.
+
+**Migrating from this fork:** the device configuration of this fork lives in `.storage/myhome_config`. Copy it into `/config/myhome.yaml` under a section named after your gateway MAC (same keys: `light`, `switch`, `cover`, `climate`, `binary_sensor`, `sensor`), then install MyHOME over this integration. The `myhome` domain and the `{mac}-{who}-{where}` unique IDs are the same, so entity IDs, automations and history are preserved.
+
+---
+
 <p align="left">
   <img src="custom_components/myhome/frontend/bticino-logo.svg" alt="bticino logo" width="180" />
 </p>
